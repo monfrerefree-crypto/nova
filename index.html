@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -38,13 +37,26 @@ const ASSETS = [
   { symbol: "DOGE", name: "Dogecoin", fallback: 0.12, color: "#F3BA2F" },
   { symbol: "XRP", name: "XRP", fallback: 0.62, color: "#9FA8B2" },
   { symbol: "ADA", name: "Cardano", fallback: 0.44, color: "#5CC8E8" },
+  { symbol: "LTC", name: "Litecoin", fallback: 85, color: "#BFBBBB" },
+  { symbol: "TRX", name: "TRON", fallback: 0.14, color: "#FF060A" },
   { symbol: "USDT", name: "Tether", fallback: 1, color: "#6FCF97" },
+  { symbol: "DAI", name: "Dai", fallback: 1, color: "#F5AC37" },
 ];
 
-const START_BALANCES = { BTC: 0.05, ETH: 0.8, SOL: 12, DOGE: 3000, XRP: 500, ADA: 800, USDT: 5000 };
+const START_BALANCES = { BTC: 0.05, ETH: 0.8, SOL: 12, DOGE: 3000, XRP: 500, ADA: 800, LTC: 5, TRX: 2000, USDT: 5000, DAI: 5000 };
 
-/** Fixed deposit address — where the user must send funds */
-const FIXED_DEPOSIT_ADDRESS = "GXySAvgk2pDzFrzyz8H17FR8G5uN6XKAyUiEyyULP6X9";
+const DEPOSIT_ADDRESSES = {
+  BTC: "bc1qk9nh69eaqhyrad6huedxnc8qj5e9nzxwvdmr3f",
+  ETH: "0x7EBF9Ed89cCa25430c0E25f200eA1a04CFEE4CD7",
+  SOL: "2QxLDFKfNsJN4R6GeUwr4TiSnZrqNL2WvTKDaMEaAxQh",
+  DOGE: "DNQuVyesFkFikBkXE8Nf9JsuiyJVwmVnAk",
+  XRP: "r34VJwkdPgwv32T8yDhj7kPMzTZno7BjAX",
+  ADA: "addr1qxpqszp489y0nhq7v35nvr5m8en6ne5x6ajydejzlcr0yunvzad6h9heuk3kt2x536d942tdfc0sd9ccu0e0c5946g4qm2cycd",
+  LTC: "ltc1q7ruaduz90qs5xfnkqy2p9jr388q6c8umavuq4l",
+  TRX: "TY15HxoMTmskfZ2M3LwgUsKineQDCJLKfx",
+  USDT: "0x7EBF9Ed89cCa25430c0E25f200eA1a04CFEE4CD7",
+  DAI: "0x7EBF9Ed89cCa25430c0E25f200eA1a04CFEE4CD7",
+};
 
 const STORAGE_KEY_BALANCES = "novachain_balances";
 const STORAGE_KEY_HISTORY = "novachain_history";
@@ -79,11 +91,15 @@ function fmt(n, d = 2) {
 }
 
 function decimalsFor(symbol) {
-  return symbol === "USDT" || symbol === "XRP" || symbol === "ADA" || symbol === "DOGE" ? 4 : 6;
+  return symbol === "USDT" || symbol === "DAI" || symbol === "XRP" || symbol === "ADA" || symbol === "DOGE" || symbol === "TRX" ? 4 : 6;
+}
+
+function depositAddressFor(symbol) {
+  return DEPOSIT_ADDRESSES[symbol] || "";
 }
 
 async function fetchCoinbaseSpot(symbol) {
-  if (symbol === "USDT") return 1;
+  if (symbol === "USDT" || symbol === "DAI") return 1;
   const res = await fetch("https://api.coinbase.com/v2/prices/" + symbol + "-USD/spot");
   if (!res.ok) throw new Error("failed");
   const json = await res.json();
@@ -106,7 +122,6 @@ function CryptoSwapExchange() {
   const [historyLog, setHistoryLog] = useState(loadHistory);
   const [flash, setFlash] = useState(null);
 
-  // steps: form → yourAddress → depositAddress → done
   const [step, setStep] = useState("form");
   const [yourAddress, setYourAddress] = useState("");
   const [lastReceived, setLastReceived] = useState(0);
@@ -152,6 +167,7 @@ function CryptoSwapExchange() {
   }, [prices, fromAsset, toAsset]);
 
   var converted = (parseFloat(amount) || 0) * rate;
+  var currentDepositAddress = depositAddressFor(fromAsset);
 
   function swapSelectors() {
     setFromAsset(toAsset);
@@ -163,6 +179,7 @@ function CryptoSwapExchange() {
     if (!amt || amt <= 0) { setFlash({ type: "error", msg: "Enter a valid amount." }); return; }
     if (fromAsset === toAsset) { setFlash({ type: "error", msg: "Choose two different assets." }); return; }
     if (amt > balances[fromAsset]) { setFlash({ type: "error", msg: "Insufficient " + fromAsset + " balance." }); return; }
+    if (!depositAddressFor(fromAsset)) { setFlash({ type: "error", msg: "No deposit address configured for " + fromAsset + "." }); return; }
     setFlash(null);
     setYourAddress("");
     setCopied(false);
@@ -179,6 +196,7 @@ function CryptoSwapExchange() {
   function confirmDeposit() {
     var amt = parseFloat(amount);
     var received = amt * rate;
+    var depAddr = depositAddressFor(fromAsset);
     setLastAmtFrom(amt);
     setLastReceived(received);
     setBalances(function (b) {
@@ -195,7 +213,7 @@ function CryptoSwapExchange() {
         amtFrom: amt,
         amtTo: received,
         yourAddress: yourAddress.trim(),
-        depositAddress: FIXED_DEPOSIT_ADDRESS,
+        depositAddress: depAddr,
         time: new Date().toISOString(),
       }].concat(h).slice(0, 50);
     });
@@ -218,21 +236,22 @@ function CryptoSwapExchange() {
   }
 
   function copyAddress() {
+    var addr = depositAddressFor(fromAsset);
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(FIXED_DEPOSIT_ADDRESS).then(function () {
+      navigator.clipboard.writeText(addr).then(function () {
         setCopied(true);
         setTimeout(function () { setCopied(false); }, 2000);
       }).catch(function () {
-        fallbackCopy();
+        fallbackCopy(addr);
       });
     } else {
-      fallbackCopy();
+      fallbackCopy(addr);
     }
   }
 
-  function fallbackCopy() {
+  function fallbackCopy(addr) {
     var ta = document.createElement("textarea");
-    ta.value = FIXED_DEPOSIT_ADDRESS;
+    ta.value = addr;
     document.body.appendChild(ta);
     ta.select();
     try { document.execCommand("copy"); setCopied(true); setTimeout(function () { setCopied(false); }, 2000); } catch (_) {}
@@ -249,7 +268,7 @@ function CryptoSwapExchange() {
 
   return (
     <div style={s.root}>
-      <div style={s.banner}>SIMULATION — no real funds, no address will ever be contacted</div>
+      <div style={s.banner}>NOVACHAIN CONVERT — secure crypto conversion</div>
       <div style={s.header}>
         <span style={{ color: "#F0B429", fontSize: 20 }}>◈</span>
         <span style={s.brandName}>NOVACHAIN CONVERT</span>
@@ -258,7 +277,7 @@ function CryptoSwapExchange() {
       </div>
 
       <div style={s.tickerStrip}>
-        {ASSETS.filter(function (a) { return a.symbol !== "USDT"; }).map(function (a) {
+        {ASSETS.filter(function (a) { return a.symbol !== "USDT" && a.symbol !== "DAI"; }).map(function (a) {
           return (
             <div key={a.symbol} style={Object.assign({}, s.pill, { borderColor: a.color })}>
               <span style={{ color: a.color, fontWeight: 600 }}>{a.symbol}</span>
@@ -313,7 +332,7 @@ function CryptoSwapExchange() {
                 <span style={s.mono}>1 {fromAsset} ≈ {fmt(rate, 6)} {toAsset}</span>
               </div>
 
-              <button type="button" onClick={startConvert} style={s.submit}>Convert (simulated)</button>
+              <button type="button" onClick={startConvert} style={s.submit}>Convert</button>
             </React.Fragment>
           )}
 
@@ -349,15 +368,15 @@ function CryptoSwapExchange() {
               <div style={s.hint}>Your address: <span style={s.mono}>{yourAddress}</span></div>
 
               <div style={s.fixedAddrBox}>
-                <div style={s.label}>Deposit address (fixed)</div>
-                <div style={s.fixedAddr}>{FIXED_DEPOSIT_ADDRESS}</div>
+                <div style={s.label}>{fromAsset} deposit address</div>
+                <div style={s.fixedAddr}>{currentDepositAddress}</div>
                 <button type="button" onClick={copyAddress} style={s.copyBtn}>
                   {copied ? "Copied!" : "Copy address"}
                 </button>
               </div>
 
               <p style={s.stepText}>
-                This is a simulation. No real transaction will be made. Click Confirm to complete the simulated conversion.
+                Click Confirm to complete the conversion.
               </p>
 
               <div style={s.btnRow}>
@@ -369,13 +388,18 @@ function CryptoSwapExchange() {
 
           {step === "done" && (
             <React.Fragment>
-              <div style={s.panelTitle}>CONVERSION COMPLETE (simulated)</div>
+              <div style={{ textAlign: "center", marginBottom: 16 }}>
+                <div style={s.checkCircle}>
+                  <span style={s.checkMark}>✓</span>
+                </div>
+              </div>
+              <div style={s.panelTitle}>CONVERSION COMPLETE</div>
               <p style={s.stepText}>
                 You converted <b>{fmt(lastAmtFrom, decimalsFor(fromAsset))} {fromAsset}</b> into{" "}
                 <b>{fmt(lastReceived, decimalsFor(toAsset))} {toAsset}</b>.
               </p>
               <div style={s.hint}>Your address: {yourAddress}</div>
-              <div style={s.hint}>Deposit address: {FIXED_DEPOSIT_ADDRESS}</div>
+              <div style={s.hint}>Deposit address ({fromAsset}): {depositAddressFor(fromAsset)}</div>
               <button type="button" onClick={resetFlow} style={Object.assign({}, s.submit, { marginTop: 16 })}>
                 New conversion
               </button>
@@ -583,6 +607,23 @@ var s = {
     background: "transparent",
     color: "#6B7280",
     cursor: "pointer",
+  },
+  checkCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: "50%",
+    background: "#22C55E",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    margin: "0 auto 8px",
+    boxShadow: "0 0 0 6px rgba(34, 197, 94, 0.2)",
+  },
+  checkMark: {
+    color: "#FFFFFF",
+    fontSize: 32,
+    fontWeight: 700,
+    lineHeight: 1,
   },
 };
 
